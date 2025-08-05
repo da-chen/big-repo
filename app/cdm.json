@@ -201,5 +201,29 @@
                 }
             }
         ]
+    },
+    {
+        "_version": "3.2.0",
+        "identification": {
+            "id": "lepSite",
+            "entityType": "site"
+        },
+        "payload": {
+            "siteConfig": {
+                "title": "Big-repo Demo",
+                "alias": "lepSite",
+                "displaySettings": {
+                    "launchpadViewMode": "SpacesAndWorkPages"
+                },
+                "userCapabilities": {
+                    "supportedLanguages": [
+                        "en"
+                    ]
+                },
+                "browserSettings": {
+                    "asynchronousModuleLoading": true
+                }
+            }
+        }
     }
 ]

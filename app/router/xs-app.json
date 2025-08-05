@@ -1,0 +1,11 @@
+{
+    "welcomeFile": "cp.portal/site",
+    "routes": [
+      {
+        "source": "^(.*)$",
+        "target": "$1",
+        "service": "html5-apps-repo-rt",
+        "authenticationType": "xsuaa"
+      }
+    ]
+  }

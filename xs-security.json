@@ -26,6 +26,20 @@
         {
             "name": "$XSAPPNAME.incidents-support",
             "description": "Incidents Support"
+        },
+        {
+            "name": "$XSAPPNAME.Callback",
+            "description": "Subscription via SaaS Registry",
+            "grant-as-authority-to-apps": [
+                "$XSAPPNAME(application,sap-provisioning,tenant-onboarding)"
+            ]
+        },
+        {
+            "name": "$XSAPPNAME.mtcallback",
+            "description": "Subscription via SaaS Registry",
+            "grant-as-authority-to-apps": [
+                "$XSAPPNAME(application,sap-provisioning,tenant-onboarding)"
+            ]
         }
     ],
     "attributes": [
@@ -44,6 +58,13 @@
             ]
         },
         {
+            "name": "MultitenancyCallbackRoleTemplate",
+            "description": "Call callback-services of applications",
+            "scope-references": [
+                "$XSAPPNAME.Callback"
+            ]
+        },
+        {
             "name": "Global_Admin",
             "description": "Big Repo Global Admin",
             "scope-references": [
@@ -52,6 +73,17 @@
                 "$XSAPPNAME.sflight-reviewer",
                 "$XSAPPNAME.incidents-admin",
                 "$XSAPPNAME.incidents-support"
+            ]
+        }
+    ],
+    "role-collections": [
+        {
+            "name": "BIG_REPO_ROLE",
+            "description": "Grant overall access to BIG_REP",
+            "role-template-references": [
+                "$XSAPPNAME.Token_Exchange",
+                "$XSAPPNAME.MultitenancyCallbackRoleTemplate",
+                "$XSAPPNAME.Global_Admin"
             ]
         }
     ],
