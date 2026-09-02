@@ -1,0 +1,258 @@
+trigger:
+  - main
+
+# All variables must be configured in the Azure DevOps pipeline UI (Variables tab).
+# Mark CF_PASSWORD as secret.
+# Expected variables:
+#   CF_USER, CF_PASSWORD,
+#   CF_REGION_1, CF_ORG_NAME1, CF_SPACE_NAME1,
+#   CF_REGION_2, CF_ORG_NAME2, CF_SPACE_NAME2
+
+stages:
+
+  # ═══════════════════════════════════════════════════════════════════
+  # Stage 1 – Primary Region Deployment
+  # Jobs: install tools → build MTA → deploy to region 1 → convert & build UPS
+  # ═══════════════════════════════════════════════════════════════════
+  - stage: PrimaryRegionDeployment
+    displayName: Primary Region Deployment
+    jobs:
+
+      # ── Job 1: Install build tools ────────────────────────────────
+      - job: InstallTools
+        displayName: Install Build Tools (CF CLI, MTA plugin, MBT)
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '24.x'
+            displayName: Use Node.js 24
+
+          - script: |
+              set -euo pipefail
+
+              # CF CLI v8
+              wget -q -O - https://packages.cloudfoundry.org/debian/cli.cloudfoundry.org.key | sudo apt-key add -
+              echo "deb https://packages.cloudfoundry.org/debian stable main" \
+                | sudo tee /etc/apt/sources.list.d/cloudfoundry-cli.list
+              sudo apt-get update -qq
+              sudo apt-get install -y cf8-cli
+
+              # CF MTA plugin
+              CF_MTA_PLUGIN_URL="https://github.com/cloudfoundry/multiapps-cli-plugin/releases/latest/download/multiapps-plugin.linux64"
+              wget -q "$CF_MTA_PLUGIN_URL" -O multiapps-plugin
+              chmod +x multiapps-plugin
+              cf install-plugin ./multiapps-plugin -f
+
+              # MBT
+              npm install -g mbt
+
+              echo "--- Versions ---"
+              cf --version
+              cf plugins
+              mbt --version
+            displayName: Install CF CLI, MTA plugin, MBT
+
+      # ── Job 2: Build MTA ──────────────────────────────────────────
+      - job: BuildMTA
+        displayName: Build MTA
+        dependsOn: InstallTools
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '24.x'
+            displayName: Use Node.js 24
+
+          - script: |
+              set -euo pipefail
+              npm install -g mbt
+              npm ci
+              mbt build -p=cf --mtar big-repo.mtar
+            displayName: npm ci && mbt build
+
+          - publish: mta_archives/big-repo.mtar
+            artifact: mtar-standard
+            displayName: Publish MTAR (standard)
+
+      # ── Job 3: Deploy to Region 1 ─────────────────────────────────
+      - deployment: DeployRegion1
+        displayName: Deploy to Region 1
+        dependsOn: BuildMTA
+        pool:
+          vmImage: ubuntu-latest
+        environment: region1
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: mtar-standard
+                  displayName: Download MTAR (standard)
+
+                - script: |
+                    set -euo pipefail
+
+                    # ── Diagnostics: print CF_REGION_1 via all ADO syntaxes ──
+                    echo "CF_REGION_1 via macro syntax    : $(CF_REGION_1)"
+                    echo "CF_REGION_1 via compile expr    : ${{ variables.CF_REGION_1 }}"
+                    echo "CF_REGION_1 via env var         : ${CF_REGION_1:-<not set as env var>}"
+                    # ────────────────────────────────────────────────────────
+
+                    wget -q -O - https://packages.cloudfoundry.org/debian/cli.cloudfoundry.org.key | sudo apt-key add -
+                    echo "deb https://packages.cloudfoundry.org/debian stable main" \
+                      | sudo tee /etc/apt/sources.list.d/cloudfoundry-cli.list
+                    sudo apt-get update -qq
+                    sudo apt-get install -y cf8-cli
+
+                    CF_MTA_PLUGIN_URL="https://github.com/cloudfoundry/multiapps-cli-plugin/releases/latest/download/multiapps-plugin.linux64"
+                    wget -q "$CF_MTA_PLUGIN_URL" -O multiapps-plugin
+                    chmod +x multiapps-plugin
+                    cf install-plugin ./multiapps-plugin -f
+
+                    CF_API="https://api.cf.$(CF_REGION_1).hana.ondemand.com"
+                    CF_USER_VAL="$(CF_USER)"
+                    CF_PASSWORD_VAL="$(CF_PASSWORD)"
+                    cf login -a "$CF_API" -u "$CF_USER_VAL" -p "$CF_PASSWORD_VAL" -o "$(CF_ORG_NAME1)" -s "$(CF_SPACE_NAME1)"
+
+                    MTAR="$(Pipeline.Workspace)/mtar-standard/big-repo.mtar"
+                    cf deploy "$MTAR" -f
+                  displayName: CF login and deploy to Region 1
+
+      # ── Job 4: Convert to UPS and build UPS MTAR ─────────────────
+      - job: BuildUPS
+        displayName: Convert to UPS and Build UPS MTAR
+        dependsOn: DeployRegion1
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - checkout: self
+
+          - task: NodeTool@0
+            inputs:
+              versionSpec: '24.x'
+            displayName: Use Node.js 24
+
+          - script: |
+              set -euo pipefail
+              chmod +x scripts/convert-to-ups.sh
+              bash scripts/convert-to-ups.sh mta.yaml
+
+              echo "================================================================"
+              echo "Converted mta.yaml (review before approving failover deployment):"
+              echo "================================================================"
+              cat mta.yaml
+              echo "================================================================"
+            displayName: Convert mta.yaml to UPS version
+
+          - script: |
+              set -euo pipefail
+              npm install -g mbt
+              npm ci
+              mbt build -p=cf --mtar big-repo-ups.mtar
+            displayName: Build UPS MTAR
+
+          - publish: mta_archives/big-repo-ups.mtar
+            artifact: mtar-ups
+            displayName: Publish MTAR (UPS)
+
+  # ═══════════════════════════════════════════════════════════════════
+  # Stage 2 – Failover Region Deployment (UPS)
+  # Jobs: wait for approval → install CF tools → deploy to region 2
+  # ═══════════════════════════════════════════════════════════════════
+  - stage: FailoverRegionDeployment
+    displayName: Failover Region Deployment (UPS)
+    dependsOn: PrimaryRegionDeployment
+    jobs:
+
+      # ── Job 1: Manual approval gate (14-day timeout) ──────────────
+      - job: WaitForApproval
+        displayName: Wait for Manual Approval (14-day timeout)
+        pool: server
+        timeoutInMinutes: 20160  # 14 days
+        steps:
+          - task: ManualValidation@0
+            timeoutInMinutes: 20160
+            inputs:
+              notifyUsers: ''
+              instructions: |
+                Primary region deployment is complete. Before approving, ensure the following prerequisites are met in the Region 2 org/space ($(CF_ORG_NAME2) / $(CF_SPACE_NAME2)):
+
+                  ⚠️  The UPS (User-Provided Service) named 'big-repo-db-ups' must already exist in the target org/space.
+                      Create it first if it does not exist:
+                        1. Log in to Region 2:
+                             cf login -a https://api.cf.$(CF_REGION_2).hana.ondemand.com -u <user> -p <password> -o $(CF_ORG_NAME2) -s $(CF_SPACE_NAME2)
+                        2. Create the UPS (credentials from the HANA service binding of the primary region's big-repo-db HDI container):
+                             cf cups big-repo-db-ups -p <credentials-from-srv-hana-binding>.json -t "hana, database, relational"
+                      Note: the -t tags are required — without them the app runtime will not recognize the service as a HANA database.
+                      The deployment will FAIL if this service is missing.
+
+                Validate the app in Region 1, review the converted mta.yaml in the BuildUPS job logs, then approve or reject below.
+              onTimeout: reject
+            displayName: Approve UPS deployment to Region 2
+
+      # ── Job 2: Install CF CLI and MTA plugin ──────────────────────
+      - job: InstallCFTools
+        displayName: Install CF CLI and MTA Plugin
+        dependsOn: WaitForApproval
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - script: |
+              set -euo pipefail
+
+              wget -q -O - https://packages.cloudfoundry.org/debian/cli.cloudfoundry.org.key | sudo apt-key add -
+              echo "deb https://packages.cloudfoundry.org/debian stable main" \
+                | sudo tee /etc/apt/sources.list.d/cloudfoundry-cli.list
+              sudo apt-get update -qq
+              sudo apt-get install -y cf8-cli
+
+              CF_MTA_PLUGIN_URL="https://github.com/cloudfoundry/multiapps-cli-plugin/releases/latest/download/multiapps-plugin.linux64"
+              wget -q "$CF_MTA_PLUGIN_URL" -O multiapps-plugin
+              chmod +x multiapps-plugin
+              cf install-plugin ./multiapps-plugin -f
+
+              echo "--- Versions ---"
+              cf --version
+              cf plugins
+            displayName: Install CF CLI and MTA plugin
+
+      # ── Job 3: Deploy UPS MTAR to Region 2 ───────────────────────
+      - deployment: DeployRegion2
+        displayName: Deploy UPS Version to Region 2
+        dependsOn: InstallCFTools
+        pool:
+          vmImage: ubuntu-latest
+        environment: region2
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - download: current
+                  artifact: mtar-ups
+                  displayName: Download MTAR (UPS)
+
+                - script: |
+                    set -euo pipefail
+
+                    wget -q -O - https://packages.cloudfoundry.org/debian/cli.cloudfoundry.org.key | sudo apt-key add -
+                    echo "deb https://packages.cloudfoundry.org/debian stable main" \
+                      | sudo tee /etc/apt/sources.list.d/cloudfoundry-cli.list
+                    sudo apt-get update -qq
+                    sudo apt-get install -y cf8-cli
+
+                    CF_MTA_PLUGIN_URL="https://github.com/cloudfoundry/multiapps-cli-plugin/releases/latest/download/multiapps-plugin.linux64"
+                    wget -q "$CF_MTA_PLUGIN_URL" -O multiapps-plugin
+                    chmod +x multiapps-plugin
+                    cf install-plugin ./multiapps-plugin -f
+
+                    CF_API="https://api.cf.$(CF_REGION_2).hana.ondemand.com"
+                    CF_USER_VAL="$(CF_USER)"
+                    CF_PASSWORD_VAL="$(CF_PASSWORD)"
+                    cf login -a "$CF_API" -u "$CF_USER_VAL" -p "$CF_PASSWORD_VAL" -o "$(CF_ORG_NAME2)" -s "$(CF_SPACE_NAME2)"
+
+                    MTAR="$(Pipeline.Workspace)/mtar-ups/big-repo-ups.mtar"
+                    cf deploy "$MTAR" -f
+                  displayName: CF login and deploy UPS version to Region 2
