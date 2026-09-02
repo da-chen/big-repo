@@ -40,19 +40,19 @@ modules:
           srv-url: ${default-url}
     requires:
       - name: big-repo-uaa
-      - name: big-repo-db
+      - name: big-repo-db-ups
       - name: big-repo-destination
       - name: big-repo-conn
             
-  - name: big-repo-db-deployer
-    type: hdb
-    path: gen/db
-    parameters:
-      buildpack: nodejs_buildpack
-    build-parameters:
-      ignore: ["node_modules/","default-*.json",".env"]
-    requires:
-      - name: big-repo-db
+  # - name: big-repo-db-deployer
+  #   type: hdb
+  #   path: gen/db
+  #   parameters:
+  #     buildpack: nodejs_buildpack
+  #   build-parameters:
+  #     ignore: ["node_modules/","default-*.json",".env"]
+  #   requires:
+  #     - name: big-repo-db
 
   - name: big-repo-destination-content
     type: com.sap.application.content
@@ -187,11 +187,13 @@ modules:
       supported-platforms: []
 
 resources:
-  - name: big-repo-db
-    type: com.sap.xs.hdi-container
-    parameters:
-      service: hana
-      service-plan: hdi-shared
+  - name: big-repo-db-ups
+    type: org.cloudfoundry.existing-service
+  # - name: big-repo-db
+  #   type: com.sap.xs.hdi-container
+  #   parameters:
+  #     service: hana
+  #     service-plan: hdi-shared
 
   - name: big-repo-uaa
     type: org.cloudfoundry.managed-service
