@@ -1,6 +1,6 @@
 {
   "name": "big-repo",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Sample app for multiple UI5 apps build & deployment as Work-zone Business Solution / Content Provider",
   "author": "da.chen@me.com",
   "private": true,
@@ -17,17 +17,17 @@
     "app/products"
   ],
   "dependencies": {
-    "@sap/cds": "^8",
+    "@sap/cds": "^10",
     "@sap/xssec": "^4",
-    "express": "^4",
-    "@cap-js/hana": "^1"
+    "express": "^5",
+    "@cap-js/hana": "^3"
   },
   "devDependencies": {
-    "@cap-js/sqlite": "^1",
-    "@sap/cds-dk": "^8",
-    "@sap/eslint-plugin-cds": "^3",
+    "@cap-js/sqlite": "^3",
+    "@sap/cds-dk": "^10",
+    "@sap/eslint-plugin-cds": "^4",
     "@ui5/cli": "^4",
-    "eslint": "^9",
+    "eslint": "^10",
     "rimraf": "^6",
     "ui5-task-zipper": "^3"
   },

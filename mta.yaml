@@ -1,6 +1,6 @@
 _schema-version: 3.3.0
 ID: big-repo
-version: 2.0.0
+version: 2.1.0
 description: "Sample app for multiple UI5 apps build & deployment as Work-zone Business Solution / Content Provider"
 
 parameters:
