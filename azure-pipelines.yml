@@ -95,12 +95,6 @@ stages:
                 - script: |
                     set -euo pipefail
 
-                    # ── Diagnostics: print CF_REGION_1 via all ADO syntaxes ──
-                    echo "CF_REGION_1 via macro syntax    : $(CF_REGION_1)"
-                    echo "CF_REGION_1 via compile expr    : ${{ variables.CF_REGION_1 }}"
-                    echo "CF_REGION_1 via env var         : ${CF_REGION_1:-<not set as env var>}"
-                    # ────────────────────────────────────────────────────────
-
                     wget -q -O - https://packages.cloudfoundry.org/debian/cli.cloudfoundry.org.key | sudo apt-key add -
                     echo "deb https://packages.cloudfoundry.org/debian stable main" \
                       | sudo tee /etc/apt/sources.list.d/cloudfoundry-cli.list
@@ -121,10 +115,18 @@ stages:
                     cf deploy "$MTAR" -f
                   displayName: CF login and deploy to Region 1
 
-      # ── Job 4: Convert to UPS and build UPS MTAR ─────────────────
+  # ═══════════════════════════════════════════════════════════════════
+  # Stage 2 – Failover Region Deployment (UPS)
+  # Jobs: convert & build UPS → wait for approval → install CF tools → deploy to region 2
+  # ═══════════════════════════════════════════════════════════════════
+  - stage: FailoverRegionDeployment
+    displayName: Failover Region Deployment (UPS)
+    dependsOn: PrimaryRegionDeployment
+    jobs:
+
+      # ── Job 1: Convert to UPS and build UPS MTAR ─────────────────
       - job: BuildUPS
         displayName: Convert to UPS and Build UPS MTAR
-        dependsOn: DeployRegion1
         pool:
           vmImage: ubuntu-latest
         steps:
@@ -137,15 +139,18 @@ stages:
 
           - script: |
               set -euo pipefail
-              chmod +x scripts/convert-to-ups.sh
-              bash scripts/convert-to-ups.sh mta.yaml
+              node scripts/convert-to-ups.mjs
 
               echo "================================================================"
               echo "Converted mta.yaml (review before approving failover deployment):"
               echo "================================================================"
               cat mta.yaml
               echo "================================================================"
-            displayName: Convert mta.yaml to UPS version
+              echo "Updated package.json (review before approving failover deployment):"
+              echo "================================================================"
+              cat package.json
+              echo "================================================================"
+            displayName: Convert to UPS version and preview changes
 
           - script: |
               set -euo pipefail
@@ -158,18 +163,10 @@ stages:
             artifact: mtar-ups
             displayName: Publish MTAR (UPS)
 
-  # ═══════════════════════════════════════════════════════════════════
-  # Stage 2 – Failover Region Deployment (UPS)
-  # Jobs: wait for approval → install CF tools → deploy to region 2
-  # ═══════════════════════════════════════════════════════════════════
-  - stage: FailoverRegionDeployment
-    displayName: Failover Region Deployment (UPS)
-    dependsOn: PrimaryRegionDeployment
-    jobs:
-
-      # ── Job 1: Manual approval gate (14-day timeout) ──────────────
+      # ── Job 2: Manual approval gate (14-day timeout) ──────────────
       - job: WaitForApproval
         displayName: Wait for Manual Approval (14-day timeout)
+        dependsOn: BuildUPS
         pool: server
         timeoutInMinutes: 20160  # 14 days
         steps:
@@ -193,7 +190,7 @@ stages:
               onTimeout: reject
             displayName: Approve UPS deployment to Region 2
 
-      # ── Job 2: Install CF CLI and MTA plugin ──────────────────────
+      # ── Job 3: Install CF CLI and MTA plugin ──────────────────────
       - job: InstallCFTools
         displayName: Install CF CLI and MTA Plugin
         dependsOn: WaitForApproval
@@ -219,7 +216,7 @@ stages:
               cf plugins
             displayName: Install CF CLI and MTA plugin
 
-      # ── Job 3: Deploy UPS MTAR to Region 2 ───────────────────────
+      # ── Job 4: Deploy UPS MTAR to Region 2 ───────────────────────
       - deployment: DeployRegion2
         displayName: Deploy UPS Version to Region 2
         dependsOn: InstallCFTools
