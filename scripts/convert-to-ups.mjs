@@ -101,19 +101,26 @@ console.log('✓ mta.yaml updated');
 const pkgPath = join(ROOT, 'package.json');
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
 
+const POOL = { max: 10, acquireTimeoutMillis: 5000 };
+const HANA_KINDS = new Set(['hana', 'hana-cloud']);
+
 const upsCdsConfig = {
   cds: {
     requires: {
       db: {
         kind: 'hana',
-        pool: {
-          max: 10,
-          acquireTimeoutMillis: 5000,
-        },
+        pool: POOL,
       },
     },
   },
 };
+
+// If [production].db already targets a hana variant, also inject pool settings there.
+const prodDb = pkg?.cds?.requires?.['[production]']?.db;
+if (prodDb && HANA_KINDS.has(prodDb.kind)) {
+  upsCdsConfig.cds.requires['[production]'] = { db: { pool: POOL } };
+  console.log(`  → also merging pool into cds.requires.[production].db (kind: ${prodDb.kind})`);
+}
 
 function deepMerge(target, source) {
   for (const [key, val] of Object.entries(source)) {
