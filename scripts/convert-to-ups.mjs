@@ -102,24 +102,13 @@ const pkgPath = join(ROOT, 'package.json');
 const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
 
 const POOL = { max: 10, acquireTimeoutMillis: 5000 };
-const HANA_KINDS = new Set(['hana', 'hana-cloud']);
 
-const upsCdsConfig = {
-  cds: {
-    requires: {
-      db: {
-        kind: 'hana',
-        pool: POOL,
-      },
-    },
-  },
-};
+const upsCdsConfig = { cds: { requires: { db: { pool: POOL } } } };
 
-// If [production].db already targets a hana variant, also inject pool settings there.
-const prodDb = pkg?.cds?.requires?.['[production]']?.db;
-if (prodDb && HANA_KINDS.has(prodDb.kind)) {
+// If [production].db node exists, inject pool there too.
+if (pkg?.cds?.requires?.['[production]']?.db) {
   upsCdsConfig.cds.requires['[production]'] = { db: { pool: POOL } };
-  console.log(`  → also merging pool into cds.requires.[production].db (kind: ${prodDb.kind})`);
+  console.log('  → also merging pool into cds.requires.[production].db');
 }
 
 function deepMerge(target, source) {
