@@ -139,7 +139,8 @@ stages:
 
           - script: |
               set -euo pipefail
-              node scripts/convert-to-ups.mjs
+              chmod +x scripts/convert-to-ups.sh
+              bash scripts/convert-to-ups.sh
 
               echo "================================================================"
               echo "Converted mta.yaml (review before approving failover deployment):"
